@@ -5,46 +5,55 @@ namespace PriyankJivani\McpBridge\Model\Action;
 
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\ProductFactory;
-use Magento\Framework\Api\SearchCriteriaBuilder;
+use Magento\Framework\Api\FilterBuilder;
+use Magento\Framework\Api\Search\FilterGroupBuilder;
+use Magento\Framework\Api\SearchCriteriaBuilderFactory;
 use Magento\Framework\Registry;
-use Magento\Framework\Exception\NoSuchEntityException;
 
 class ProductHandler
 {
+    private const ALLOWED_PRODUCT_TYPES = ['simple', 'virtual', 'downloadable'];
+
     private ProductRepositoryInterface $productRepository;
-    private SearchCriteriaBuilder $searchCriteriaBuilder;
+    private SearchCriteriaBuilderFactory $searchCriteriaBuilderFactory;
+    private FilterBuilder $filterBuilder;
+    private FilterGroupBuilder $filterGroupBuilder;
     private ProductFactory $productFactory;
     private Registry $registry;
 
     public function __construct(
         ProductRepositoryInterface $productRepository,
-        SearchCriteriaBuilder $searchCriteriaBuilder,
+        SearchCriteriaBuilderFactory $searchCriteriaBuilderFactory,
+        FilterBuilder $filterBuilder,
+        FilterGroupBuilder $filterGroupBuilder,
         ProductFactory $productFactory,
         Registry $registry
     ) {
         $this->productRepository = $productRepository;
-        $this->searchCriteriaBuilder = $searchCriteriaBuilder;
+        $this->searchCriteriaBuilderFactory = $searchCriteriaBuilderFactory;
+        $this->filterBuilder = $filterBuilder;
+        $this->filterGroupBuilder = $filterGroupBuilder;
         $this->productFactory = $productFactory;
         $this->registry = $registry;
     }
 
     public function listProducts(array $params): array
     {
-        $page = (int)($params['page'] ?? 1);
-        $limit = min((int)($params['limit'] ?? 20), 100);
+        $page = max(1, (int)($params['page'] ?? 1));
+        $limit = max(1, min((int)($params['limit'] ?? 20), 100));
 
-        $this->searchCriteriaBuilder->setCurrentPage($page);
-        $this->searchCriteriaBuilder->setPageSize($limit);
+        $builder = $this->searchCriteriaBuilderFactory->create();
+        $builder->setCurrentPage($page);
+        $builder->setPageSize($limit);
 
         if (!empty($params['type_id'])) {
-            $this->searchCriteriaBuilder->addFilter('type_id', $params['type_id']);
+            $builder->addFilter('type_id', (string)$params['type_id']);
         }
         if (isset($params['status'])) {
-            $this->searchCriteriaBuilder->addFilter('status', (int)$params['status']);
+            $builder->addFilter('status', (int)$params['status']);
         }
 
-        $criteria = $this->searchCriteriaBuilder->create();
-        $searchResults = $this->productRepository->getList($criteria);
+        $searchResults = $this->productRepository->getList($builder->create());
 
         $items = [];
         foreach ($searchResults->getItems() as $product) {
@@ -56,7 +65,7 @@ class ProductHandler
                 'type_id' => $product->getTypeId(),
                 'status' => (int)$product->getStatus(),
                 'visibility' => (int)$product->getVisibility(),
-                'created_at' => $product->getCreatedAt()
+                'created_at' => $product->getCreatedAt(),
             ];
         }
 
@@ -64,13 +73,13 @@ class ProductHandler
             'total_count' => $searchResults->getTotalCount(),
             'page' => $page,
             'limit' => $limit,
-            'items' => $items
+            'items' => $items,
         ];
     }
 
     public function getProduct(array $params): array
     {
-        $sku = (string)($params['sku'] ?? '');
+        $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
             throw new \InvalidArgumentException('Product SKU is required.');
         }
@@ -83,7 +92,7 @@ class ProductHandler
             'name' => $product->getName(),
             'type_id' => $product->getTypeId(),
             'price' => (float)$product->getPrice(),
-            'special_price' => $product->getSpecialPrice() ? (float)$product->getSpecialPrice() : null,
+            'special_price' => $product->getSpecialPrice() !== null ? (float)$product->getSpecialPrice() : null,
             'status' => (int)$product->getStatus(),
             'visibility' => (int)$product->getVisibility(),
             'weight' => (float)$product->getWeight(),
@@ -92,20 +101,39 @@ class ProductHandler
             'meta_keyword' => $product->getMetaKeyword(),
             'meta_description' => $product->getMetaDescription(),
             'created_at' => $product->getCreatedAt(),
-            'updated_at' => $product->getUpdatedAt()
+            'updated_at' => $product->getUpdatedAt(),
         ];
     }
 
     public function searchProducts(array $params): array
     {
-        $query = (string)($params['query'] ?? '');
-        $limit = min((int)($params['limit'] ?? 20), 100);
+        $query = trim((string)($params['query'] ?? ''));
+        if ($query === '') {
+            throw new \InvalidArgumentException('Search query is required.');
+        }
+        $limit = max(1, min((int)($params['limit'] ?? 20), 100));
 
-        $this->searchCriteriaBuilder->addFilter('name', '%' . $query . '%', 'like');
-        $this->searchCriteriaBuilder->setPageSize($limit);
+        $nameFilter = $this->filterBuilder
+            ->setField('name')
+            ->setConditionType('like')
+            ->setValue('%' . $query . '%')
+            ->create();
+        $skuFilter = $this->filterBuilder
+            ->setField('sku')
+            ->setConditionType('like')
+            ->setValue('%' . $query . '%')
+            ->create();
 
-        $criteria = $this->searchCriteriaBuilder->create();
-        $results = $this->productRepository->getList($criteria);
+        $orGroup = $this->filterGroupBuilder
+            ->addFilter($nameFilter)
+            ->addFilter($skuFilter)
+            ->create();
+
+        $builder = $this->searchCriteriaBuilderFactory->create();
+        $builder->setFilterGroups([$orGroup]);
+        $builder->setPageSize($limit);
+
+        $results = $this->productRepository->getList($builder->create());
 
         $items = [];
         foreach ($results->getItems() as $product) {
@@ -114,14 +142,14 @@ class ProductHandler
                 'sku' => $product->getSku(),
                 'name' => $product->getName(),
                 'price' => (float)$product->getPrice(),
-                'type_id' => $product->getTypeId()
+                'type_id' => $product->getTypeId(),
             ];
         }
 
         return [
             'query' => $query,
             'total_count' => $results->getTotalCount(),
-            'items' => $items
+            'items' => $items,
         ];
     }
 
@@ -129,13 +157,25 @@ class ProductHandler
     {
         $sku = trim((string)($params['sku'] ?? ''));
         $name = trim((string)($params['name'] ?? ''));
-        $price = (float)($params['price'] ?? 0);
-        $typeId = (string)($params['type_id'] ?? 'simple');
-        $qty = (float)($params['qty'] ?? 100);
-        $attributeSetId = (int)($params['attribute_set_id'] ?? 4);
-
         if ($sku === '' || $name === '') {
             throw new \InvalidArgumentException('sku and name are required.');
+        }
+        if (!array_key_exists('price', $params) || !is_numeric($params['price'])) {
+            throw new \InvalidArgumentException('Numeric price is required.');
+        }
+
+        $price = (float)$params['price'];
+        $qty = array_key_exists('qty', $params) ? (float)$params['qty'] : 100.0;
+        $typeId = trim((string)($params['type_id'] ?? 'simple'));
+        $attributeSetId = (int)($params['attribute_set_id'] ?? 4);
+
+        if ($price < 0 || $qty < 0) {
+            throw new \InvalidArgumentException('price and qty must be non-negative.');
+        }
+        if (!in_array($typeId, self::ALLOWED_PRODUCT_TYPES, true)) {
+            throw new \InvalidArgumentException(
+                'Unsupported type_id. Allowed: ' . implode(', ', self::ALLOWED_PRODUCT_TYPES)
+            );
         }
 
         if ($dryRun) {
@@ -146,7 +186,7 @@ class ProductHandler
                 'price' => $price,
                 'type_id' => $typeId,
                 'qty' => $qty,
-                'message' => 'Product creation previewed successfully.'
+                'message' => 'Product creation previewed successfully.',
             ];
         }
 
@@ -159,18 +199,18 @@ class ProductHandler
         $product->setStatus((int)($params['status'] ?? 1));
         $product->setVisibility((int)($params['visibility'] ?? 4));
         $product->setWeight((float)($params['weight'] ?? 1.0));
-        
+
         if (!empty($params['description'])) {
-            $product->setCustomAttribute('description', $params['description']);
+            $product->setCustomAttribute('description', (string)$params['description']);
         }
         if (!empty($params['short_description'])) {
-            $product->setCustomAttribute('short_description', $params['short_description']);
+            $product->setCustomAttribute('short_description', (string)$params['short_description']);
         }
 
         $product->setStockData([
             'use_config_manage_stock' => 1,
             'is_in_stock' => $qty > 0 ? 1 : 0,
-            'qty' => $qty
+            'qty' => $qty,
         ]);
 
         $saved = $this->productRepository->save($product);
@@ -182,15 +222,19 @@ class ProductHandler
             'name' => $saved->getName(),
             'price' => (float)$saved->getPrice(),
             'status' => (int)$saved->getStatus(),
-            'visibility' => (int)$saved->getVisibility()
+            'visibility' => (int)$saved->getVisibility(),
         ];
     }
 
     public function updateProduct(array $params, bool $dryRun = false): array
     {
-        $sku = (string)($params['sku'] ?? '');
+        $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
             throw new \InvalidArgumentException('Product SKU is required.');
+        }
+
+        if (isset($params['price']) && (!is_numeric($params['price']) || (float)$params['price'] < 0)) {
+            throw new \InvalidArgumentException('price must be a non-negative number.');
         }
 
         $product = $this->productRepository->get($sku);
@@ -199,8 +243,14 @@ class ProductHandler
             return [
                 'dry_run' => true,
                 'sku' => $sku,
+                'current' => [
+                    'name' => $product->getName(),
+                    'price' => (float)$product->getPrice(),
+                    'status' => (int)$product->getStatus(),
+                    'visibility' => (int)$product->getVisibility(),
+                ],
                 'preview_updates' => $params,
-                'message' => 'Product update simulated successfully.'
+                'message' => 'Product update simulated successfully.',
             ];
         }
 
@@ -210,14 +260,29 @@ class ProductHandler
         if (isset($params['price'])) {
             $product->setPrice((float)$params['price']);
         }
+        if (array_key_exists('special_price', $params)) {
+            $product->setSpecialPrice($params['special_price'] !== null ? (float)$params['special_price'] : null);
+        }
         if (isset($params['status'])) {
             $product->setStatus((int)$params['status']);
         }
         if (isset($params['visibility'])) {
             $product->setVisibility((int)$params['visibility']);
         }
+        if (isset($params['weight'])) {
+            $product->setWeight((float)$params['weight']);
+        }
         if (isset($params['description'])) {
-            $product->setCustomAttribute('description', $params['description']);
+            $product->setCustomAttribute('description', (string)$params['description']);
+        }
+        if (isset($params['short_description'])) {
+            $product->setCustomAttribute('short_description', (string)$params['short_description']);
+        }
+        if (isset($params['meta_title'])) {
+            $product->setCustomAttribute('meta_title', (string)$params['meta_title']);
+        }
+        if (isset($params['meta_description'])) {
+            $product->setCustomAttribute('meta_description', (string)$params['meta_description']);
         }
 
         $saved = $this->productRepository->save($product);
@@ -227,36 +292,52 @@ class ProductHandler
             'sku' => $saved->getSku(),
             'name' => $saved->getName(),
             'price' => (float)$saved->getPrice(),
-            'status' => (int)$saved->getStatus()
+            'status' => (int)$saved->getStatus(),
         ];
     }
 
     public function updatePrice(array $params, bool $dryRun = false): array
     {
-        $sku = (string)($params['sku'] ?? '');
-        $price = (float)($params['price'] ?? 0);
-        $specialPrice = isset($params['special_price']) ? (float)$params['special_price'] : null;
-
+        $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
             throw new \InvalidArgumentException('Product SKU is required.');
         }
 
+        $hasPrice = array_key_exists('price', $params) && $params['price'] !== null && $params['price'] !== '';
+        $hasSpecial = array_key_exists('special_price', $params);
+        if (!$hasPrice && !$hasSpecial) {
+            throw new \InvalidArgumentException('At least one of price or special_price is required.');
+        }
+
+        if ($hasPrice && (!is_numeric($params['price']) || (float)$params['price'] < 0)) {
+            throw new \InvalidArgumentException('price must be a non-negative number.');
+        }
+        if ($hasSpecial && $params['special_price'] !== null && (!is_numeric($params['special_price']) || (float)$params['special_price'] < 0)) {
+            throw new \InvalidArgumentException('special_price must be a non-negative number or null.');
+        }
+
         $product = $this->productRepository->get($sku);
         $oldPrice = (float)$product->getPrice();
+        $newPrice = $hasPrice ? (float)$params['price'] : $oldPrice;
+        $specialPrice = $hasSpecial
+            ? ($params['special_price'] !== null ? (float)$params['special_price'] : null)
+            : ($product->getSpecialPrice() !== null ? (float)$product->getSpecialPrice() : null);
 
         if ($dryRun) {
             return [
                 'dry_run' => true,
                 'sku' => $sku,
                 'old_price' => $oldPrice,
-                'new_price' => $price,
+                'new_price' => $newPrice,
                 'special_price' => $specialPrice,
-                'message' => 'Price update previewed successfully.'
+                'message' => 'Price update previewed successfully.',
             ];
         }
 
-        $product->setPrice($price);
-        if ($specialPrice !== null) {
+        if ($hasPrice) {
+            $product->setPrice($newPrice);
+        }
+        if ($hasSpecial) {
             $product->setSpecialPrice($specialPrice);
         }
         $this->productRepository->save($product);
@@ -265,35 +346,54 @@ class ProductHandler
             'success' => true,
             'sku' => $sku,
             'old_price' => $oldPrice,
-            'new_price' => $price,
-            'special_price' => $specialPrice
+            'new_price' => $newPrice,
+            'special_price' => $specialPrice,
         ];
     }
 
-    public function deleteProduct(array $params, bool $confirm = false): array
+    public function deleteProduct(array $params, bool $confirm = false, bool $dryRun = false): array
     {
-        $sku = (string)($params['sku'] ?? '');
+        $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
             throw new \InvalidArgumentException('Product SKU is required.');
+        }
+
+        $product = $this->productRepository->get($sku);
+        $id = (int)$product->getId();
+
+        if ($dryRun) {
+            return [
+                'dry_run' => true,
+                'sku' => $sku,
+                'product_id' => $id,
+                'name' => $product->getName(),
+                'message' => 'Product deletion simulated (no changes persisted).',
+            ];
         }
 
         if (!$confirm) {
             throw new \InvalidArgumentException('Explicit confirmation (confirm=true) is required to delete a product.');
         }
 
+        $registeredHere = false;
         if (!$this->registry->registry('isSecureArea')) {
             $this->registry->register('isSecureArea', true);
+            $registeredHere = true;
         }
 
-        $product = $this->productRepository->get($sku);
-        $id = $product->getId();
-        $this->productRepository->delete($product);
+        try {
+            $this->productRepository->delete($product);
+        } finally {
+            if ($registeredHere) {
+                $this->registry->unregister('isSecureArea');
+            }
+        }
 
         return [
             'success' => true,
             'deleted_sku' => $sku,
             'deleted_id' => $id,
-            'message' => 'Product permanently deleted.'
+            'message' => 'Product permanently deleted.',
         ];
     }
 }

@@ -5,7 +5,12 @@
         <resources>
             <resource id="Magento_Backend::admin">
                 <resource id="PriyankJivani_McpBridge::root" title="Magento MCP Bridge">
-                    <resource id="PriyankJivani_McpBridge::manage" title="Manage MCP Bridge &amp; AI Execution" sortOrder="10"/>
+                    <resource id="PriyankJivani_McpBridge::manage" title="Manage MCP Bridge &amp; AI Execution" sortOrder="10">
+                        <resource id="PriyankJivani_McpBridge::read" title="Read Operations (Catalog, Orders, Customers, Inventory)" sortOrder="10"/>
+                        <resource id="PriyankJivani_McpBridge::write" title="Write Operations (Create/Update Catalog, Stock, Cache)" sortOrder="20"/>
+                        <resource id="PriyankJivani_McpBridge::destructive" title="Destructive Operations (Delete Entities)" sortOrder="30"/>
+                        <resource id="PriyankJivani_McpBridge::diagnostics" title="System Diagnostics, Health &amp; Logs" sortOrder="40"/>
+                    </resource>
                     <resource id="PriyankJivani_McpBridge::config" title="MCP Configuration" sortOrder="20"/>
                 </resource>
             </resource>

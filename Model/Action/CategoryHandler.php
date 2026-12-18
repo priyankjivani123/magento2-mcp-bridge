@@ -5,28 +5,24 @@ namespace PriyankJivani\McpBridge\Model\Action;
 
 use Magento\Catalog\Api\CategoryRepositoryInterface;
 use Magento\Catalog\Model\CategoryFactory;
-use Magento\Framework\Registry;
 
 class CategoryHandler
 {
     private CategoryRepositoryInterface $categoryRepository;
     private CategoryFactory $categoryFactory;
-    private Registry $registry;
 
     public function __construct(
         CategoryRepositoryInterface $categoryRepository,
-        CategoryFactory $categoryFactory,
-        Registry $registry
+        CategoryFactory $categoryFactory
     ) {
         $this->categoryRepository = $categoryRepository;
         $this->categoryFactory = $categoryFactory;
-        $this->registry = $registry;
     }
 
     public function getCategory(array $params): array
     {
         $categoryId = (int)($params['category_id'] ?? 0);
-        if (!$categoryId) {
+        if ($categoryId <= 0) {
             throw new \InvalidArgumentException('category_id is required.');
         }
 
@@ -39,13 +35,13 @@ class CategoryHandler
             'is_active' => (bool)$cat->getIsActive(),
             'position' => (int)$cat->getPosition(),
             'level' => (int)$cat->getLevel(),
-            'product_count' => (int)$cat->getProductCount()
+            'product_count' => (int)$cat->getProductCount(),
         ];
     }
 
     public function getCategoryTree(array $params): array
     {
-        $rootId = (int)($params['root_id'] ?? 2);
+        $rootId = max(1, (int)($params['root_id'] ?? 2));
         $root = $this->categoryRepository->get($rootId);
 
         $childIds = array_filter(explode(',', (string)$root->getChildren()));
@@ -59,10 +55,10 @@ class CategoryHandler
                     'name' => $child->getName(),
                     'is_active' => (bool)$child->getIsActive(),
                     'level' => (int)$child->getLevel(),
-                    'product_count' => (int)$child->getProductCount()
+                    'product_count' => (int)$child->getProductCount(),
                 ];
             } catch (\Throwable $e) {
-                // skip missing child
+                // Skip missing child category
             }
         }
 
@@ -70,19 +66,24 @@ class CategoryHandler
             'root_id' => $rootId,
             'root_name' => $root->getName(),
             'subcategories_count' => count($children),
-            'children' => $children
+            'children' => $children,
         ];
     }
 
     public function createCategory(array $params, bool $dryRun = false): array
     {
         $name = trim((string)($params['name'] ?? ''));
-        $parentId = (int)($params['parent_id'] ?? 2);
-        $isActive = (bool)($params['is_active'] ?? true);
+        $parentId = max(1, (int)($params['parent_id'] ?? 2));
+        $isActive = array_key_exists('is_active', $params)
+            ? filter_var($params['is_active'], FILTER_VALIDATE_BOOLEAN)
+            : true;
 
         if ($name === '') {
             throw new \InvalidArgumentException('Category name is required.');
         }
+
+        // Validate parent exists before creating or previewing
+        $this->categoryRepository->get($parentId);
 
         if ($dryRun) {
             return [
@@ -90,7 +91,7 @@ class CategoryHandler
                 'name' => $name,
                 'parent_id' => $parentId,
                 'is_active' => $isActive,
-                'message' => 'Category creation previewed successfully.'
+                'message' => 'Category creation previewed successfully.',
             ];
         }
 
@@ -107,7 +108,7 @@ class CategoryHandler
             'id' => (int)$saved->getId(),
             'name' => $saved->getName(),
             'parent_id' => (int)$saved->getParentId(),
-            'is_active' => (bool)$saved->getIsActive()
+            'is_active' => (bool)$saved->getIsActive(),
         ];
     }
 }

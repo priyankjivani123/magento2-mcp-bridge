@@ -1,14 +1,14 @@
 <?xml version="1.0"?>
 <routes xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Webapi:etc/webapi.xsd">
-    <!-- MCP Dispatcher Endpoint -->
+    <!-- MCP Dispatcher Endpoint (Granular ACLs enforced in SecurityManager) -->
     <route url="/V1/mcp/dispatch" method="POST">
         <service class="PriyankJivani\McpBridge\Api\McpDispatcherInterface" method="dispatch"/>
         <resources>
-            <resource ref="PriyankJivani_McpBridge::manage"/>
+            <resource ref="PriyankJivani_McpBridge::read"/>
         </resources>
     </route>
-    <!-- MCP Health / Ping Endpoint (Public / Token Protected) -->
+    <!-- Minimal Liveness Ping Endpoint (No version/module fingerprinting) -->
     <route url="/V1/mcp/ping" method="GET">
         <service class="PriyankJivani\McpBridge\Api\McpDispatcherInterface" method="ping"/>
         <resources>

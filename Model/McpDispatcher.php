@@ -3,25 +3,30 @@ declare(strict_types=1);
 
 namespace PriyankJivani\McpBridge\Model;
 
-use PriyankJivani\McpBridge\Api\McpDispatcherInterface;
+use Magento\Framework\Exception\AuthorizationException;
+use Magento\Framework\Exception\LocalizedException;
+use Magento\Framework\Exception\NoSuchEntityException;
 use PriyankJivani\McpBridge\Api\Data\McpRequestInterface;
 use PriyankJivani\McpBridge\Api\Data\McpResponseInterface;
-use PriyankJivani\McpBridge\Model\Data\McpResponseFactory;
-use PriyankJivani\McpBridge\Model\SecurityManager;
-use PriyankJivani\McpBridge\Model\Action\ProductHandler;
-use PriyankJivani\McpBridge\Model\Action\OrderHandler;
-use PriyankJivani\McpBridge\Model\Action\CustomerHandler;
-use PriyankJivani\McpBridge\Model\Action\InventoryHandler;
+use PriyankJivani\McpBridge\Api\McpDispatcherInterface;
 use PriyankJivani\McpBridge\Model\Action\CategoryHandler;
 use PriyankJivani\McpBridge\Model\Action\CmsHandler;
 use PriyankJivani\McpBridge\Model\Action\ConfigHandler;
+use PriyankJivani\McpBridge\Model\Action\CustomerHandler;
 use PriyankJivani\McpBridge\Model\Action\DevToolsHandler;
+use PriyankJivani\McpBridge\Model\Action\InventoryHandler;
+use PriyankJivani\McpBridge\Model\Action\OrderHandler;
 use PriyankJivani\McpBridge\Model\Action\PerformanceHandler;
+use PriyankJivani\McpBridge\Model\Action\ProductHandler;
 use PriyankJivani\McpBridge\Model\Action\SeoHandler;
+use PriyankJivani\McpBridge\Model\Data\McpResponseFactory;
+use Psr\Log\LoggerInterface;
 
 class McpDispatcher implements McpDispatcherInterface
 {
     private SecurityManager $securityManager;
+    private AuditLogger $auditLogger;
+    private LoggerInterface $logger;
     private McpResponseFactory $responseFactory;
     private ProductHandler $productHandler;
     private OrderHandler $orderHandler;
@@ -36,6 +41,8 @@ class McpDispatcher implements McpDispatcherInterface
 
     public function __construct(
         SecurityManager $securityManager,
+        AuditLogger $auditLogger,
+        LoggerInterface $logger,
         McpResponseFactory $responseFactory,
         ProductHandler $productHandler,
         OrderHandler $orderHandler,
@@ -49,6 +56,8 @@ class McpDispatcher implements McpDispatcherInterface
         SeoHandler $seoHandler
     ) {
         $this->securityManager = $securityManager;
+        $this->auditLogger = $auditLogger;
+        $this->logger = $logger;
         $this->responseFactory = $responseFactory;
         $this->productHandler = $productHandler;
         $this->orderHandler = $orderHandler;
@@ -66,18 +75,28 @@ class McpDispatcher implements McpDispatcherInterface
     {
         $startTime = microtime(true);
         $action = $request->getAction();
-        $params = $request->getParsedParams();
         $dryRun = $request->isDryRun();
         $confirm = $request->isConfirm();
+        $params = [];
+        $clientIp = $this->securityManager->getClientIp();
+        $level = $this->securityManager->getActionLevel($action);
 
         /** @var McpResponseInterface $response */
         $response = $this->responseFactory->create();
         $response->setAction($action);
 
+        $success = false;
+        $errorMessage = null;
+
         try {
+            $params = $request->getParsedParams();
             $this->securityManager->validateExecution($action, $dryRun, $confirm);
+            $maskPii = $this->securityManager->isPiiMaskingEnabled();
 
             $result = match ($action) {
+                // Bridge Self-Discovery
+                'magento_list_tools' => $this->listTools(),
+
                 // Product
                 'magento_list_products' => $this->productHandler->listProducts($params),
                 'magento_get_product' => $this->productHandler->getProduct($params),
@@ -85,16 +104,16 @@ class McpDispatcher implements McpDispatcherInterface
                 'magento_create_product' => $this->productHandler->createProduct($params, $dryRun),
                 'magento_update_product' => $this->productHandler->updateProduct($params, $dryRun),
                 'magento_update_product_price' => $this->productHandler->updatePrice($params, $dryRun),
-                'magento_delete_product' => $this->productHandler->deleteProduct($params, $confirm),
+                'magento_delete_product' => $this->productHandler->deleteProduct($params, $confirm, $dryRun),
 
                 // Order
-                'magento_list_orders' => $this->orderHandler->listOrders($params),
-                'magento_get_order' => $this->orderHandler->getOrder($params),
-                'magento_add_order_comment' => $this->orderHandler->addComment($params),
+                'magento_list_orders' => $this->orderHandler->listOrders($params, $maskPii),
+                'magento_get_order' => $this->orderHandler->getOrder($params, $maskPii),
+                'magento_add_order_comment' => $this->orderHandler->addComment($params, $dryRun),
 
                 // Customer
-                'magento_list_customers' => $this->customerHandler->listCustomers($params),
-                'magento_get_customer' => $this->customerHandler->getCustomer($params),
+                'magento_list_customers' => $this->customerHandler->listCustomers($params, $maskPii),
+                'magento_get_customer' => $this->customerHandler->getCustomer($params, $maskPii),
                 'magento_create_customer' => $this->customerHandler->createCustomer($params, $dryRun),
 
                 // Inventory
@@ -127,7 +146,7 @@ class McpDispatcher implements McpDispatcherInterface
                 'magento_get_opensearch_health' => $this->devToolsHandler->getOpensearchHealth(),
                 'magento_get_redis_health' => $this->devToolsHandler->getRedisHealth(),
                 'magento_get_store_errors' => $this->devToolsHandler->getStoreErrors($params),
-                'magento_list_modules' => $this->devToolsHandler->listModules(),
+                'magento_list_modules' => $this->devToolsHandler->listModules($params),
                 'magento_generate_store_report' => $this->devToolsHandler->generateStoreReport(),
 
                 // Performance & SEO
@@ -135,18 +154,34 @@ class McpDispatcher implements McpDispatcherInterface
                 'magento_get_product_seo' => $this->seoHandler->getProductSeo($params),
                 'magento_run_seo_audit' => $this->seoHandler->runSeoAudit(),
 
-                default => throw new \InvalidArgumentException("Unsupported MCP action: $action")
+                default => throw new \InvalidArgumentException("Unsupported MCP action: $action"),
             };
 
+            $success = true;
             $response->setSuccess(true);
             $response->setResult(is_array($result) ? json_encode($result, JSON_UNESCAPED_SLASHES) : (string)$result);
-        } catch (\Throwable $e) {
+        } catch (AuthorizationException $e) {
+            $errorMessage = $e->getMessage();
+            $durationMs = round((microtime(true) - $startTime) * 1000, 2);
+            $this->auditLogger->log($action, $level, $clientIp, $params, $dryRun, $confirm, false, $errorMessage, $durationMs);
+            throw $e;
+        } catch (\InvalidArgumentException | NoSuchEntityException | LocalizedException $e) {
+            $errorMessage = $e->getMessage();
             $response->setSuccess(false);
-            $response->setError($e->getMessage());
+            $response->setError($errorMessage);
+        } catch (\Throwable $e) {
+            $this->logger->error('MCP Bridge unexpected error', [
+                'action' => $action,
+                'exception' => $e->getMessage(),
+            ]);
+            $errorMessage = 'Internal bridge error occurred. Check Magento logs for details.';
+            $response->setSuccess(false);
+            $response->setError($errorMessage);
         }
 
         $durationMs = round((microtime(true) - $startTime) * 1000, 2);
         $response->setExecutionTimeMs($durationMs);
+        $this->auditLogger->log($action, $level, $clientIp, $params, $dryRun, $confirm, $success, $errorMessage, $durationMs);
 
         return $response;
     }
@@ -154,11 +189,27 @@ class McpDispatcher implements McpDispatcherInterface
     public function ping(): array
     {
         return [
-            'status' => 'OK',
-            'mcp_bridge' => 'PriyankJivani_McpBridge',
-            'version' => '1.0.4',
-            'timestamp' => date('c'),
-            'protocol' => '2024-11-05'
+            'status' => $this->securityManager->isBridgeEnabled() ? 'OK' : 'DISABLED',
+            'timestamp' => gmdate('c'),
+        ];
+    }
+
+    private function listTools(): array
+    {
+        $tools = [];
+        foreach ($this->securityManager->getSupportedActions() as $name => $level) {
+            $tools[] = [
+                'action' => $name,
+                'security_level' => $level,
+            ];
+        }
+
+        return [
+            'bridge_version' => DevToolsHandler::BRIDGE_VERSION,
+            'mode' => $this->securityManager->isReadOnlyMode() ? 'read_only' : 'read_write',
+            'destructive_allowed' => $this->securityManager->isDestructiveAllowed(),
+            'total_tools' => count($tools),
+            'tools' => $tools,
         ];
     }
 }

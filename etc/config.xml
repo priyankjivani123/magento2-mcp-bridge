@@ -5,7 +5,11 @@
         <mcp_bridge>
             <general>
                 <enabled>1</enabled>
-                <mode>read_write</mode>
+                <mode>read_only</mode>
+                <allow_destructive>0</allow_destructive>
+                <require_bridge_token>0</require_bridge_token>
+                <rate_limit_per_minute>120</rate_limit_per_minute>
+                <mask_customer_pii>0</mask_customer_pii>
                 <audit_logging>1</audit_logging>
             </general>
         </mcp_bridge>

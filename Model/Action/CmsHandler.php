@@ -3,51 +3,58 @@ declare(strict_types=1);
 
 namespace PriyankJivani\McpBridge\Model\Action;
 
-use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Api\BlockRepositoryInterface;
-use Magento\Framework\Api\SearchCriteriaBuilder;
+use Magento\Cms\Api\PageRepositoryInterface;
+use Magento\Framework\Api\SearchCriteriaBuilderFactory;
 
 class CmsHandler
 {
     private PageRepositoryInterface $pageRepository;
     private BlockRepositoryInterface $blockRepository;
-    private SearchCriteriaBuilder $searchCriteriaBuilder;
+    private SearchCriteriaBuilderFactory $searchCriteriaBuilderFactory;
 
     public function __construct(
         PageRepositoryInterface $pageRepository,
         BlockRepositoryInterface $blockRepository,
-        SearchCriteriaBuilder $searchCriteriaBuilder
+        SearchCriteriaBuilderFactory $searchCriteriaBuilderFactory
     ) {
         $this->pageRepository = $pageRepository;
         $this->blockRepository = $blockRepository;
-        $this->searchCriteriaBuilder = $searchCriteriaBuilder;
+        $this->searchCriteriaBuilderFactory = $searchCriteriaBuilderFactory;
     }
 
     public function listCmsPages(array $params): array
     {
-        $criteria = $this->searchCriteriaBuilder->create();
-        $list = $this->pageRepository->getList($criteria);
+        $page = max(1, (int)($params['page'] ?? 1));
+        $limit = max(1, min((int)($params['limit'] ?? 50), 100));
+
+        $builder = $this->searchCriteriaBuilderFactory->create();
+        $builder->setCurrentPage($page);
+        $builder->setPageSize($limit);
+        $list = $this->pageRepository->getList($builder->create());
 
         $items = [];
-        foreach ($list->getItems() as $page) {
+        foreach ($list->getItems() as $cmsPage) {
             $items[] = [
-                'id' => (int)$page->getId(),
-                'identifier' => $page->getIdentifier(),
-                'title' => $page->getTitle(),
-                'is_active' => (bool)$page->isActive()
+                'id' => (int)$cmsPage->getId(),
+                'identifier' => $cmsPage->getIdentifier(),
+                'title' => $cmsPage->getTitle(),
+                'is_active' => (bool)$cmsPage->isActive(),
             ];
         }
 
         return [
             'total_count' => $list->getTotalCount(),
-            'pages' => $items
+            'page' => $page,
+            'limit' => $limit,
+            'pages' => $items,
         ];
     }
 
     public function getCmsPage(array $params): array
     {
         $pageId = (int)($params['page_id'] ?? 0);
-        if (!$pageId) {
+        if ($pageId <= 0) {
             throw new \InvalidArgumentException('page_id is required.');
         }
 
@@ -58,14 +65,19 @@ class CmsHandler
             'identifier' => $page->getIdentifier(),
             'title' => $page->getTitle(),
             'is_active' => (bool)$page->isActive(),
-            'content_heading' => $page->getContentHeading()
+            'content_heading' => $page->getContentHeading(),
         ];
     }
 
     public function listCmsBlocks(array $params): array
     {
-        $criteria = $this->searchCriteriaBuilder->create();
-        $list = $this->blockRepository->getList($criteria);
+        $page = max(1, (int)($params['page'] ?? 1));
+        $limit = max(1, min((int)($params['limit'] ?? 50), 100));
+
+        $builder = $this->searchCriteriaBuilderFactory->create();
+        $builder->setCurrentPage($page);
+        $builder->setPageSize($limit);
+        $list = $this->blockRepository->getList($builder->create());
 
         $items = [];
         foreach ($list->getItems() as $block) {
@@ -73,20 +85,22 @@ class CmsHandler
                 'id' => (int)$block->getId(),
                 'identifier' => $block->getIdentifier(),
                 'title' => $block->getTitle(),
-                'is_active' => (bool)$block->isActive()
+                'is_active' => (bool)$block->isActive(),
             ];
         }
 
         return [
             'total_count' => $list->getTotalCount(),
-            'blocks' => $items
+            'page' => $page,
+            'limit' => $limit,
+            'blocks' => $items,
         ];
     }
 
     public function getCmsBlock(array $params): array
     {
         $blockId = (int)($params['block_id'] ?? 0);
-        if (!$blockId) {
+        if ($blockId <= 0) {
             throw new \InvalidArgumentException('block_id is required.');
         }
 
@@ -96,7 +110,7 @@ class CmsHandler
             'id' => (int)$block->getId(),
             'identifier' => $block->getIdentifier(),
             'title' => $block->getTitle(),
-            'is_active' => (bool)$block->isActive()
+            'is_active' => (bool)$block->isActive(),
         ];
     }
 }

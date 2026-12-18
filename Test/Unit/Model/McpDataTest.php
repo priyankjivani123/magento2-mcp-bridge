@@ -25,6 +25,26 @@ class McpDataTest extends TestCase
         $this->assertFalse($request->isConfirm());
     }
 
+    public function testInvalidJsonParamsThrowsException(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/Invalid JSON/');
+
+        $request = new McpRequest();
+        $request->setParams('{invalid-json');
+        $request->getParsedParams();
+    }
+
+    public function testScalarJsonParamsThrowsException(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessageMatches('/decode to an object or array/');
+
+        $request = new McpRequest();
+        $request->setParams('"just-a-string"');
+        $request->getParsedParams();
+    }
+
     public function testResponseDataModel(): void
     {
         $response = new McpResponse();
